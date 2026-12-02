@@ -23,6 +23,10 @@ export default function Contas() {
     if (!f.cat.trim()) return;
     if (await run(supabase.from("categories").insert({ household_id: houseId, name: f.cat.trim(), emoji: f.emoji || "📦", sort: data.categories.length + 1 }))) set({ cat: "" });
   };
+  const setBudget = async (id: string, text: string, before: number | null) => {
+    const v = parseBRL(text) || null;
+    if (v !== (before ? Number(before) : null)) await run(supabase.from("categories").update({ monthly_budget: v }).eq("id", id));
+  };
   const delCat = (id: string, name: string) => confirm(`Excluir a categoria ${name}? Os gastos dela ficam sem categoria.`) && run(supabase.from("categories").delete().eq("id", id));
 
   return (
@@ -53,9 +57,12 @@ export default function Contas() {
           </form>
         </Card>
         <Card title="Categorias de gastos">
+          <p className="mb-2 text-xs text-mut">Defina a média mensal de cada gasto. Com médias definidas, o limite do dia a dia passa a ser a soma delas ({brl(sum.dailyLimit)}).</p>
           {data.categories.map((c) => (
             <div key={c.id} className="row !py-2">
               <span className="w-6 text-center">{c.emoji}</span><span className="flex-1">{c.name}</span>
+              <input aria-label={`Média mensal de ${c.name}`} className="inp !h-9 !w-28 text-right !text-sm" inputMode="decimal" placeholder="média R$" key={`${c.id}-${c.monthly_budget}`}
+                defaultValue={c.monthly_budget ? num(Number(c.monthly_budget)) : ""} onBlur={(e) => setBudget(c.id, e.target.value, c.monthly_budget)} />
               <button onClick={() => delCat(c.id, c.name)} aria-label={`Excluir ${c.name}`} className="text-mut"><Trash2 size={14} /></button>
             </div>
           ))}

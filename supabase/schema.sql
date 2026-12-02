@@ -235,7 +235,8 @@ begin
   insert into members (household_id, user_id, name, color, role) values (h, auth.uid(), p_member_name, '#2563eb', 'owner');
   insert into categories (household_id, name, emoji, sort) values
     (h,'Mercado','🛒',1),(h,'Padaria','🥖',2),(h,'Farmácia','💊',3),(h,'Restaurante','🍽️',4),
-    (h,'Transporte','🚗',5),(h,'Casa','🏠',6),(h,'Saúde','🩺',7),(h,'Lazer','🎉',8),(h,'Outros','📦',9);
+    (h,'Transporte','🚗',5),(h,'Casa','🏠',6),(h,'Saúde','🩺',7),(h,'Lazer','🎉',8),(h,'Outros','📦',9),
+    (h,'Whey','💪',10),(h,'Material de construção','🧱',11),(h,'Piscina','🏊',12);
   return h;
 end $$;
 
@@ -383,3 +384,9 @@ update storage.buckets set file_size_limit = 5242880,
   allowed_mime_types = array['image/jpeg','image/png','image/webp','image/heic','image/heif'] where id = 'receipts';
 
 revoke truncate, references, trigger on all tables in schema public from anon, authenticated;
+
+-- Dívidas e parcelas, contas anuais e média mensal por categoria (2026-12-02)
+alter table bills add column debt_type text check (debt_type in ('consignado','emprestimo','crediario','atraso'));
+alter table bills add column balance numeric(12,2);
+alter table bills add column recurrence text not null default 'monthly' check (recurrence in ('monthly','yearly'));
+alter table categories add column monthly_budget numeric(12,2);

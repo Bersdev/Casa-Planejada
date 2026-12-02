@@ -16,8 +16,8 @@ const base = (): Data => ({
     { id: "i2", household_id: H, member_id: EU, name: "Salário", amount: 4000, day: 10, kind: "recurring", start_month: "2026-01", end_month: null, contrib_mode: "percent", contrib_value: 50 },
   ],
   bills: [
-    { id: "b1", household_id: H, name: "Aluguel", amount: 2000, due_day: 5, kind: "recurring", start_month: "2026-01", end_month: null, payer_id: MAE, scope: "house", owner_id: null, is_housing: true, category_id: null, split_mode: "prop", split: {}, reserve_id: null },
-    { id: "b2", household_id: H, name: "Academia", amount: 100, due_day: 31, kind: "recurring", start_month: "2026-01", end_month: null, payer_id: EU, scope: "personal", owner_id: EU, is_housing: false, category_id: null, split_mode: "prop", split: {}, reserve_id: null },
+    { id: "b1", household_id: H, name: "Aluguel", amount: 2000, due_day: 5, kind: "recurring", start_month: "2026-01", end_month: null, payer_id: MAE, scope: "house", owner_id: null, is_housing: true, category_id: null, split_mode: "prop", split: {}, reserve_id: null, debt_type: null, balance: null, recurrence: "monthly" },
+    { id: "b2", household_id: H, name: "Academia", amount: 100, due_day: 31, kind: "recurring", start_month: "2026-01", end_month: null, payer_id: EU, scope: "personal", owner_id: EU, is_housing: false, category_id: null, split_mode: "prop", split: {}, reserve_id: null, debt_type: null, balance: null, recurrence: "monthly" },
   ],
 });
 const card = { id: "c1", household_id: H, owner_id: EU, name: "Nu", bank: "Nubank", color: "#808", closing_day: 28, due_day: 5, credit_limit: 3000, default_scope: "personal" as const };
@@ -126,4 +126,56 @@ test("fluxo de caixa e avisos", () => {
   assert.equal(upcoming(d, "2026-11-06", 7)[0].inDays, -1);
   // virada de mês: dia 29/nov enxerga a conta do dia 5/dez só com horizonte suficiente
   assert.equal(upcoming(d, "2026-11-29", 7).some((a) => a.date === "2026-12-05"), true);
+});
+
+const bill = (o: Partial<Data["bills"][0]>): Data["bills"][0] => ({
+  id: "x", household_id: H, name: "X", amount: 100, due_day: 10, kind: "recurring", start_month: "2026-11", end_month: null, payer_id: MAE, scope: "house", owner_id: null,
+  is_housing: false, category_id: null, split_mode: "prop", split: {}, reserve_id: null, debt_type: null, balance: null, recurrence: "monthly", ...o,
+});
+
+test("empréstimo com parcelas: some depois da última e conta as que faltam", async () => {
+  const { installmentsLeft } = await import("./engine.ts");
+  const d = base();
+  const loan = bill({ id: "l1", name: "Consignado Banco X", amount: 250, debt_type: "consignado", start_month: "2026-11", end_month: "2027-02" });
+  d.bills.push(loan);
+  assert.equal(payables(d, "2026-11").some((p) => p.id === "l1"), true);
+  assert.equal(payables(d, "2027-02").some((p) => p.id === "l1"), true);
+  assert.equal(payables(d, "2027-03").some((p) => p.id === "l1"), false);
+  assert.equal(installmentsLeft(d, loan, "2026-11"), 4);
+  d.bill_months.push({ bill_id: "l1", household_id: H, month: "2026-11", amount: null, due_day: null, paid: true, skipped: false });
+  assert.equal(installmentsLeft(d, loan, "2026-11"), 3);
+  assert.equal(installmentsLeft(d, loan, "2027-03"), 0);
+});
+
+test("conta anual só aparece no mês do vencimento", () => {
+  const d = base();
+  d.bills.push(bill({ id: "a1", name: "IPTU", amount: 1200, recurrence: "yearly", start_month: "2026-03", due_day: 15 }));
+  assert.equal(payables(d, "2026-03").find((p) => p.id === "a1")?.amount, 1200);
+  assert.equal(payables(d, "2026-04").some((p) => p.id === "a1"), false);
+  assert.equal(payables(d, "2027-03").some((p) => p.id === "a1"), true);
+  assert.equal(payables(d, "2026-02").some((p) => p.id === "a1"), false);
+});
+
+test("dívida em atraso rola de mês em mês até ser paga", () => {
+  const d = base();
+  d.bills.push(bill({ id: "t1", name: "Cartão atrasado", amount: 500, debt_type: "atraso", kind: "oneoff", start_month: "2026-10" }));
+  assert.equal(payables(d, "2026-10").some((p) => p.id === "t1"), true);
+  assert.equal(payables(d, "2026-12").some((p) => p.id === "t1"), true);
+  d.bill_months.push({ bill_id: "t1", household_id: H, month: "2026-12", amount: null, due_day: null, paid: true, skipped: false });
+  assert.equal(payables(d, "2026-12").find((p) => p.id === "t1")?.paid, true);
+  assert.equal(payables(d, "2027-01").some((p) => p.id === "t1"), false);
+});
+
+test("média por categoria: vale o maior entre a média e o gasto real", () => {
+  const d = base();
+  d.categories = [
+    { id: "c1", household_id: H, name: "Mercado", emoji: "🛒", sort: 1, monthly_budget: 800 },
+    { id: "c2", household_id: H, name: "Piscina", emoji: "🏊", sort: 2, monthly_budget: 200 },
+    { id: "c3", household_id: H, name: "Outros", emoji: "📦", sort: 3, monthly_budget: null },
+  ];
+  d.expenses.push(exp({ amount: 1000, category_id: "c1" }), exp({ amount: 50, category_id: "c3" }));
+  const s = summary(d, "2026-11", "2026-11");
+  assert.equal(s.dailyLimit, 1000);
+  assert.equal(s.dailyForecast, 1000 + 200 + 50); // mercado estourou a média, piscina usa a média, outros entra pelo real
+  assert.equal(summary(d, "2026-10", "2026-11").dailyForecast, 0); // mês passado: só o real
 });

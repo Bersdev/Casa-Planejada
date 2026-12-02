@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftRight, Bell, Camera, ChevronLeft, ChevronRight, CreditCard, Home, LayoutGrid, Menu, Moon, PiggyBank, Plus, Receipt, Settings, Sun, Wallet } from "lucide-react";
+import { ArrowLeftRight, Bell, Camera, ChevronLeft, ChevronRight, CreditCard, Home, Landmark, LayoutGrid, Menu, Moon, PiggyBank, Plus, Receipt, Settings, Sun, Wallet } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useApp } from "@/lib/store";
 import { addMonth, upcoming } from "@/lib/engine";
@@ -20,6 +20,7 @@ const NAV = [
 const NAV2 = [
   { href: "/renda", label: "Nossa renda", icon: Wallet },
   { href: "/contas", label: "Contas da casa", icon: Receipt },
+  { href: "/dividas", label: "Dívidas e anuais", icon: Landmark },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
 ];
 

@@ -28,7 +28,7 @@ export default function Fluxo() {
   const total = confirmed.reduce((s, e) => s + Number(e.amount), 0);
   const byCat = data.categories
     .map((c) => ({ c, v: confirmed.filter((e) => e.category_id === c.id).reduce((s, e) => s + Number(e.amount), 0) }))
-    .concat([{ c: { id: "", household_id: "", name: "Sem categoria", emoji: "🧾", sort: 99 }, v: confirmed.filter((e) => !e.category_id).reduce((s, e) => s + Number(e.amount), 0) }])
+    .concat([{ c: { id: "", household_id: "", name: "Sem categoria", emoji: "🧾", sort: 99, monthly_budget: null }, v: confirmed.filter((e) => !e.category_id).reduce((s, e) => s + Number(e.amount), 0) }])
     .filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
 
   return (

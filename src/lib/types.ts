@@ -2,11 +2,12 @@ export type Scope = "house" | "personal";
 export type ContribMode = "full" | "fixed" | "percent";
 export type SplitMode = "prop" | "equal" | "custom";
 export type Method = "pix" | "card" | "cash" | "debit";
+export type DebtType = "consignado" | "emprestimo" | "crediario" | "atraso";
 export type Kind = "recurring" | "oneoff";
 
 export interface Household { id: string; name: string; daily_limit: number; housing_ref_pct: number; notify_days: number }
 export interface Member { household_id: string; user_id: string; name: string; color: string; role: string }
-export interface Category { id: string; household_id: string; name: string; emoji: string; sort: number }
+export interface Category { id: string; household_id: string; name: string; emoji: string; sort: number; monthly_budget: number | null }
 export interface Income {
   id: string; household_id: string; member_id: string; name: string; amount: number; day: number; kind: Kind;
   start_month: string; end_month: string | null; contrib_mode: ContribMode; contrib_value: number;
@@ -17,6 +18,7 @@ export interface Bill {
   id: string; household_id: string; name: string; amount: number; due_day: number; kind: Kind; start_month: string; end_month: string | null;
   payer_id: string | null; scope: Scope; owner_id: string | null; is_housing: boolean; category_id: string | null;
   split_mode: SplitMode; split: Record<string, number>; reserve_id: string | null;
+  debt_type: DebtType | null; balance: number | null; recurrence: "monthly" | "yearly";
 }
 export interface BillMonth { bill_id: string; household_id: string; month: string; amount: number | null; due_day: number | null; paid: boolean; skipped: boolean }
 export interface Card {

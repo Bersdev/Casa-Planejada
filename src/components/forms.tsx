@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useHouse } from "@/lib/store";
 import { addMonth, pad } from "@/lib/engine";
 import { num, parseBRL } from "@/lib/format";
-import type { Bill, Card, ContribMode, Expense, Income, Kind, Member, Method, Reserve, SplitMode, Work, WorkInstallment } from "@/lib/types";
+import type { Bill, Card, ContribMode, DebtType, Expense, Income, Kind, Member, Method, Reserve, SplitMode, Work, WorkInstallment } from "@/lib/types";
 import { Field, Modal, Seg, Toggle, useF } from "./ui";
 
 type Apply = "next" | "only";
@@ -508,6 +508,103 @@ export function MoveForm({ reserve, balance }: { reserve: Reserve; balance: numb
         </div>
         <Field label="Anotação (opcional)"><input className="inp" value={f.note} onChange={(e) => set({ note: e.target.value })} /></Field>
         <Actions />
+      </form>
+    </Modal>
+  );
+}
+
+// ---------- Dívidas, parcelas e contas anuais ----------
+export type DebtKind = DebtType | "anual";
+export const DEBT_LABEL: Record<DebtKind, string> = {
+  consignado: "Consignado (INSS)", emprestimo: "Empréstimo", crediario: "Loja (crediário/carnê)", atraso: "Em atraso", anual: "Conta anual",
+};
+export const debtKindOf = (b: Bill): DebtKind => (b.debt_type ?? (b.recurrence === "yearly" ? "anual" : "emprestimo"));
+
+export function DebtForm({ bill, kind: presetKind }: { bill?: Bill; kind?: DebtKind }) {
+  const { data, sum, houseId, month, userId, run, close, toast } = useHouse();
+  const cur = bill && sum.payables.find((p) => p.key === `bill:${bill.id}`);
+  const [f, set] = useF({
+    kind: (bill ? debtKindOf(bill) : (presetKind ?? "consignado")) as DebtKind,
+    name: bill?.name ?? "", amount: money(cur?.amount ?? bill?.amount), due_day: String(bill?.due_day ?? 5),
+    left: "12", first: bill?.start_month ?? month, last: bill?.end_month ?? "", balance: money(bill?.balance),
+    who: bill?.scope === "personal" ? (bill.owner_id ?? "house") : "house",
+    payer_id: bill?.payer_id ?? defaultPayer(data.members, userId),
+    yearMonth: bill?.recurrence === "yearly" ? bill.start_month.slice(5) : "03",
+  });
+  const [busy, setBusy] = useState(false);
+  const k = f.kind;
+  const installment = k === "consignado" || k === "emprestimo" || k === "crediario";
+  const label = k === "atraso" ? "Valor devido (R$)" : k === "anual" ? "Valor da conta no ano (R$)" : "Valor da parcela (R$)";
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = parseBRL(f.amount);
+    if (!f.name.trim() || amount <= 0) return toast("Informe o nome e o valor.");
+    let schedule: Pick<Bill, "kind" | "start_month" | "end_month" | "recurrence" | "debt_type">;
+    if (installment) {
+      const left = Math.max(1, Math.min(480, Number(f.left) || 1));
+      const end = bill ? f.last : addMonth(f.first, left - 1);
+      if (!/^\d{4}-\d{2}$/.test(f.first) || !/^\d{4}-\d{2}$/.test(end) || end < f.first) return toast("Confira o mês da primeira e da última parcela.");
+      schedule = { kind: "recurring", start_month: f.first, end_month: end, recurrence: "monthly", debt_type: k };
+    } else if (k === "atraso") {
+      schedule = { kind: "oneoff", start_month: bill?.start_month ?? month, end_month: null, recurrence: "monthly", debt_type: "atraso" };
+    } else {
+      schedule = { kind: "recurring", start_month: `${month.slice(0, 4)}-${f.yearMonth}`, end_month: null, recurrence: "yearly", debt_type: null };
+    }
+    const row = {
+      name: f.name.trim(), amount, due_day: day(f.due_day), payer_id: f.payer_id || null, ...scopeOf(f.who),
+      balance: k === "anual" ? null : (parseBRL(f.balance) || (k === "atraso" ? amount : null)), ...schedule,
+    };
+    localStorage.setItem("cp-payer", f.payer_id);
+    setBusy(true);
+    const ok = await run(bill ? supabase.from("bills").update(row).eq("id", bill.id) : supabase.from("bills").insert({ ...row, household_id: houseId }));
+    setBusy(false);
+    if (ok) close();
+  };
+  const remove = async () => {
+    if (bill && confirm(`Excluir ${bill.name} e todo o histórico de pagamentos dela?`) && (await run(supabase.from("bills").delete().eq("id", bill.id)))) close();
+  };
+
+  return (
+    <Modal title={bill ? "Editar" : "Nova dívida ou conta anual"}>
+      <form onSubmit={save} className="space-y-3">
+        {!bill && (
+          <Field label="Tipo">
+            <select className="inp" value={k} onChange={(e) => set({ kind: e.target.value as DebtKind })}>
+              {(Object.keys(DEBT_LABEL) as DebtKind[]).map((x) => <option key={x} value={x}>{DEBT_LABEL[x]}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label={k === "crediario" ? "Nome da loja" : k === "anual" ? "Conta (IPTU, IPVA, seguro...)" : k === "atraso" ? "Com quem é a dívida" : "Banco ou credor"}>
+          <input className="inp" value={f.name} onChange={(e) => set({ name: e.target.value })} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={label}><input className="inp" inputMode="decimal" placeholder="0,00" value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></Field>
+          {k !== "atraso" && <Field label="Dia do vencimento"><input className="inp" inputMode="numeric" value={f.due_day} onChange={(e) => set({ due_day: e.target.value })} /></Field>}
+        </div>
+        {installment && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={bill ? "Primeira parcela" : "Próxima parcela"}><input className="inp" type="month" value={f.first} onChange={(e) => set({ first: e.target.value })} /></Field>
+            {bill
+              ? <Field label="Última parcela"><input className="inp" type="month" value={f.last} onChange={(e) => set({ last: e.target.value })} /></Field>
+              : <Field label="Parcelas que faltam"><input className="inp" inputMode="numeric" value={f.left} onChange={(e) => set({ left: e.target.value })} /></Field>}
+          </div>
+        )}
+        {k === "anual" && (
+          <Field label="Mês do vencimento">
+            <select className="inp" value={f.yearMonth} onChange={(e) => set({ yearMonth: e.target.value })}>
+              {["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"].map((m, i) => <option key={m} value={pad(i + 1)}>{m}</option>)}
+            </select>
+          </Field>
+        )}
+        {(k === "emprestimo" || k === "consignado" || k === "crediario") && (
+          <Field label="Saldo devedor (R$, se souber)"><input className="inp" inputMode="decimal" placeholder="0,00" value={f.balance} onChange={(e) => set({ balance: e.target.value })} /></Field>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <People label="Quem paga" value={f.payer_id} onChange={(payer_id) => set({ payer_id })} members={data.members} />
+          <Who value={f.who} onChange={(who) => set({ who })} members={data.members} label="De quem é a dívida" />
+        </div>
+        <Actions busy={busy} onDelete={bill ? remove : undefined} />
       </form>
     </Modal>
   );

@@ -23,6 +23,27 @@ export function addDays(date: string, n: number): string {
 const active = (x: { kind: string; start_month: string; end_month: string | null }, m: string) =>
   x.kind === "oneoff" ? x.start_month === m : x.start_month <= m && (!x.end_month || x.end_month >= m);
 
+/** Vigência de uma conta: mensal, anual (só no mês do vencimento) ou dívida em atraso (rola até ser paga). */
+export function billActive(b: Bill, m: string, d: Data): boolean {
+  if (b.debt_type === "atraso") {
+    const paid = d.bill_months.filter((x) => x.bill_id === b.id && x.paid).map((x) => x.month).sort()[0];
+    return b.start_month <= m && (!paid || m <= paid);
+  }
+  if (b.recurrence === "yearly" && b.kind === "recurring") {
+    return active(b, m) && b.start_month.slice(5) === m.slice(5);
+  }
+  return active(b, m);
+}
+
+/** Parcelas que ainda faltam pagar a partir do mês dado (inclui a do próprio mês se não estiver paga). */
+export function installmentsLeft(d: Data, b: Bill, m: string): number {
+  if (!b.end_month) return 0;
+  const [y1, m1] = m.split("-").map(Number), [y2, m2] = b.end_month.split("-").map(Number);
+  let n = (y2 - y1) * 12 + (m2 - m1) + 1;
+  if (n > 0 && d.bill_months.find((x) => x.bill_id === b.id && x.month === m)?.paid) n -= 1;
+  return Math.max(0, n);
+}
+
 // ---------- Rendas ----------
 export interface IncomeLine { income: Income; amount: number; contribution: number; overridden: boolean }
 
@@ -99,7 +120,7 @@ export interface Payable {
 export function payables(d: Data, m: string): Payable[] {
   const out: Payable[] = [];
   const mk = (p: Omit<Payable, "date">): Payable => ({ ...p, day: clampDay(m, p.day), date: `${m}-${pad(clampDay(m, p.day))}` });
-  for (const b of d.bills.filter((x) => active(x, m))) {
+  for (const b of d.bills.filter((x) => billActive(x, m, d))) {
     const o = d.bill_months.find((x) => x.bill_id === b.id && x.month === m);
     if (o?.skipped) continue;
     const amount = Number(o?.amount ?? b.amount);
@@ -160,9 +181,21 @@ export function summary(d: Data, m: string, currentMonth: string): Summary {
   const pays = payables(d, m);
   const monthExp = d.expenses.filter((e) => monthOf(e.date) === m);
   const cash = monthExp.filter((e) => e.status === "confirmed" && e.method !== "card");
-  const dailySpent = r2(cash.filter((e) => e.scope === "house").reduce((s, e) => s + Number(e.amount), 0));
-  const dailyLimit = Number(d.household.daily_limit);
-  const dailyForecast = m < currentMonth ? dailySpent : Math.max(dailyLimit, dailySpent);
+  const houseCash = cash.filter((e) => e.scope === "house");
+  const dailySpent = r2(houseCash.reduce((s, e) => s + Number(e.amount), 0));
+  // Com média definida em alguma categoria, o limite é a soma das médias; senão vale o limite único da casa
+  const budgets = d.categories.filter((c) => Number(c.monthly_budget) > 0);
+  const dailyLimit = budgets.length ? r2(budgets.reduce((s, c) => s + Number(c.monthly_budget), 0)) : Number(d.household.daily_limit);
+  let dailyForecast: number;
+  if (m < currentMonth) dailyForecast = dailySpent;
+  else if (budgets.length) {
+    // Em cada categoria vale o maior entre a média e o gasto real; o que não tem média entra pelo gasto real
+    const spent = (id: string | null) => houseCash.filter((e) => e.category_id === id).reduce((s, e) => s + Number(e.amount), 0);
+    const inBudgets = budgets.reduce((s, c) => s + Math.max(Number(c.monthly_budget), spent(c.id)), 0);
+    const budgetIds = new Set(budgets.map((c) => c.id));
+    const rest = houseCash.filter((e) => !e.category_id || !budgetIds.has(e.category_id)).reduce((s, e) => s + Number(e.amount), 0);
+    dailyForecast = r2(inBudgets + rest);
+  } else dailyForecast = Math.max(dailyLimit, dailySpent);
 
   let houseBills = 0, housing = 0;
   const addShare = (amount: number, mode: SplitMode, custom: Record<string, number>) => {
