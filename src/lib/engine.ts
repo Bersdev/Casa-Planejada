@@ -29,8 +29,10 @@ export function billActive(b: Bill, m: string, d: Data): boolean {
     const paid = d.bill_months.filter((x) => x.bill_id === b.id && x.paid).map((x) => x.month).sort()[0];
     return b.start_month <= m && (!paid || m <= paid);
   }
-  if (b.recurrence === "yearly" && b.kind === "recurring") {
-    return active(b, m) && b.start_month.slice(5) === m.slice(5);
+  const every = b.recurrence === "yearly" ? 12 : Math.max(1, Number(b.every_months) || 1);
+  if (every > 1 && b.kind === "recurring") {
+    const [y1, m1] = b.start_month.split("-").map(Number), [y2, m2] = m.split("-").map(Number);
+    return active(b, m) && ((y2 - y1) * 12 + (m2 - m1)) % every === 0;
   }
   return active(b, m);
 }

@@ -188,12 +188,19 @@ export function ExpenseForm({ expense, file, cardId }: { expense?: Expense; file
 }
 
 // ---------- Conta a pagar ----------
+const REPEAT = [
+  { v: "0", l: "Só uma vez" }, { v: "1", l: "Todo mês" }, { v: "2", l: "A cada 2 meses" },
+  { v: "3", l: "A cada 3 meses" }, { v: "6", l: "A cada 6 meses" }, { v: "12", l: "Todo ano" },
+];
+
 export function BillForm({ bill, preset }: { bill?: Bill; preset?: Partial<Bill> }) {
   const { data, sum, houseId, month, userId, run, close, toast } = useHouse();
   const cur = bill && sum.payables.find((p) => p.key === `bill:${bill.id}`);
   const src = bill ?? preset;
   const [f, set] = useF({
-    name: src?.name ?? "", amount: money(cur?.amount ?? src?.amount), due_day: String(cur?.day ?? src?.due_day ?? 5), kind: (src?.kind ?? "recurring") as Kind,
+    name: src?.name ?? "", amount: money(cur?.amount ?? src?.amount), due_day: String(cur?.day ?? src?.due_day ?? 5),
+    every: src?.kind === "oneoff" ? "0" : String(src?.recurrence === "yearly" ? 12 : (src?.every_months ?? 1)),
+    start: src?.start_month ?? month, end: src?.end_month ?? "",
     payer_id: src?.payer_id ?? defaultPayer(data.members, userId),
     who: src?.scope === "personal" ? (src.owner_id ?? "house") : "house", is_housing: src?.is_housing ?? false, split_mode: (src?.split_mode ?? "prop") as SplitMode,
     split: Object.fromEntries(data.members.map((m) => [m.user_id, String(src?.split?.[m.user_id] ?? "")])) as Record<string, string>,
@@ -207,19 +214,23 @@ export function BillForm({ bill, preset }: { bill?: Bill; preset?: Partial<Bill>
     const amount = parseBRL(f.amount);
     if (!f.name.trim() || amount <= 0) return toast("Informe o nome e o valor.");
     const split = Object.fromEntries(Object.entries(f.split).map(([k, v]) => [k, parseBRL(v)]));
+    const once = f.every === "0";
+    if (!bill && !/^\d{4}-\d{2}$/.test(f.start)) return toast("Escolha o mês do primeiro vencimento.");
+    if (!once && f.end && f.end < (bill ? month : f.start)) return toast("O mês de término precisa ser depois do início.");
     if (f.who === "house" && f.split_mode === "custom" && Math.round(Object.values(split).reduce((s, v) => s + v, 0)) !== 100) return toast("A divisão personalizada precisa somar 100%.");
     const row = {
-      name: f.name.trim(), amount, due_day: day(f.due_day), kind: f.kind, payer_id: f.payer_id || null, ...scopeOf(f.who), is_housing: f.is_housing,
+      name: f.name.trim(), amount, due_day: day(f.due_day), kind: (once ? "oneoff" : "recurring") as Kind,
+      every_months: once ? 1 : Number(f.every), recurrence: (f.every === "12" ? "yearly" : "monthly") as Bill["recurrence"], end_month: once ? null : f.end || null, payer_id: f.payer_id || null, ...scopeOf(f.who), is_housing: f.is_housing,
       split_mode: f.split_mode, split, reserve_id: f.reserve_id || null,
     };
     localStorage.setItem("cp-payer", f.payer_id);
     setBusy(true);
     let ok: boolean;
-    if (!bill) ok = await run(supabase.from("bills").insert({ ...row, household_id: houseId, start_month: month }));
+    if (!bill) ok = await run(supabase.from("bills").insert({ ...row, household_id: houseId, start_month: f.start }));
     else if (recurringEdit && f.apply === "only") ok = await run(supabase.from("bill_months").upsert({ bill_id: bill.id, household_id: houseId, month, amount, due_day: row.due_day }));
     else if (recurringEdit && bill.start_month < month) {
       // Mantém o histórico: encerra a conta antiga no mês anterior e cria a nova a partir deste mês
-      const ins = await supabase.from("bills").insert({ ...row, household_id: houseId, start_month: month, end_month: bill.end_month }).select().single();
+      const ins = await supabase.from("bills").insert({ ...row, household_id: houseId, start_month: month }).select().single();
       if (ins.error) { setBusy(false); return toast(ins.error.message); }
       await supabase.from("bill_months").update({ bill_id: ins.data.id, amount: null, due_day: null }).eq("bill_id", bill.id).gte("month", month);
       ok = await run(supabase.from("bills").update({ end_month: addMonth(month, -1) }).eq("id", bill.id));
@@ -250,7 +261,17 @@ export function BillForm({ bill, preset }: { bill?: Bill; preset?: Partial<Bill>
         </div>
         {!onlyMonth && (
           <>
-            {!bill && <Seg value={f.kind} onChange={(kind) => set({ kind })} options={[{ v: "recurring", l: "Todo mês" }, { v: "oneoff", l: "Só neste mês" }]} />}
+            {(!bill || recurringEdit) && (
+              <div className="grid grid-cols-2 gap-3">
+                {!bill && <Field label="Primeiro vencimento"><input className="inp" type="month" value={f.start} onChange={(e) => set({ start: e.target.value })} /></Field>}
+                <Field label="Repetir">
+                  <select className="inp" value={f.every} onChange={(e) => set({ every: e.target.value })}>
+                    {REPEAT.filter((r) => !bill || r.v !== "0").map((r) => <option key={r.v} value={r.v}>{r.l}</option>)}
+                  </select>
+                </Field>
+                {f.every !== "0" && <Field label="Termina em (opcional)"><input className="inp" type="month" value={f.end} onChange={(e) => set({ end: e.target.value })} /></Field>}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <People label="Quem paga" value={f.payer_id} onChange={(payer_id) => set({ payer_id })} members={data.members} />
               <Who value={f.who} onChange={(who) => set({ who })} members={data.members} />

@@ -390,3 +390,6 @@ alter table bills add column debt_type text check (debt_type in ('consignado','e
 alter table bills add column balance numeric(12,2);
 alter table bills add column recurrence text not null default 'monthly' check (recurrence in ('monthly','yearly'));
 alter table categories add column monthly_budget numeric(12,2);
+
+-- Repetição da conta a cada N meses (2026-12-03)
+alter table bills add column every_months smallint not null default 1 check (every_months between 1 and 12);

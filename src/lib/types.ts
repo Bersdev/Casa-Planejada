@@ -18,7 +18,7 @@ export interface Bill {
   id: string; household_id: string; name: string; amount: number; due_day: number; kind: Kind; start_month: string; end_month: string | null;
   payer_id: string | null; scope: Scope; owner_id: string | null; is_housing: boolean; category_id: string | null;
   split_mode: SplitMode; split: Record<string, number>; reserve_id: string | null;
-  debt_type: DebtType | null; balance: number | null; recurrence: "monthly" | "yearly";
+  debt_type: DebtType | null; balance: number | null; recurrence: "monthly" | "yearly"; every_months: number;
 }
 export interface BillMonth { bill_id: string; household_id: string; month: string; amount: number | null; due_day: number | null; paid: boolean; skipped: boolean }
 export interface Card {
